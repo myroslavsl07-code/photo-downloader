@@ -1,0 +1,15 @@
+{
+  "name": "photo-downloader",
+  "version": "1.0.0",
+  "description": "Bulk photo downloader for 15 business niches from Pixabay and Pexels APIs.",
+  "main": "download.js",
+  "scripts": {
+    "start": "node download.js",
+    "dry-run": "node download.js --dry-run"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "private": true
+}
