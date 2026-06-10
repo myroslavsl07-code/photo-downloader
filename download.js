@@ -7,7 +7,7 @@ const https = require('https');
 const PIXABAY_KEY = '56255793-d21463f915403eef80329e45b';
 const PEXELS_KEY = 'E2h8sdTLAAUgmRUeuWh0iUlYIfugFEpW95lj5c7gxm4lGbBsPDcXxqlZ';
 
-const TARGET_PER_NICHE = 300;
+let TARGET_PER_NICHE = 300;
 const MIN_WIDTH = 1280;
 const BASE_DIR = 'F:/photo-base';
 
@@ -43,9 +43,14 @@ async function fetchJSON(url, headers = {}, retries = 3) {
         await sleep(wait);
         continue;
       }
+      if (res.status >= 400 && res.status < 500) {
+        // auth/bad-request errors don't recover by retrying
+        throw new Error(`HTTP ${res.status} (no retry)`);
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (e) {
+      if (String(e.message).includes('(no retry)')) throw e;
       if (attempt === retries) throw e;
       await sleep(1000 * attempt);
     }
@@ -57,6 +62,7 @@ function downloadFile(url, dest) {
     const tmp = dest + '.part';
     const file = fs.createWriteStream(tmp);
     let settled = false;
+    file.on('error', (err) => done(err));
     const done = (err) => {
       if (settled) return;
       settled = true;
@@ -105,6 +111,7 @@ async function downloadPixabay(niche, queries, dir, existing) {
         `https://pixabay.com/api/?key=${PIXABAY_KEY}` +
         `&q=${encodeURIComponent(q)}` +
         `&image_type=photo&min_width=${MIN_WIDTH}` +
+        `&orientation=horizontal` +
         `&per_page=200&page=${page}&safesearch=true`;
       let data;
       try {
@@ -202,14 +209,21 @@ async function processNiche(niche, queries) {
   console.log(`=== [${niche}] done: ${count} photos ===`);
 }
 
-async function main() {
-  if (!fs.existsSync(BASE_DIR)) fs.mkdirSync(BASE_DIR, { recursive: true });
+async function main(nicheFilter) {
+  try {
+    if (!fs.existsSync(BASE_DIR)) fs.mkdirSync(BASE_DIR, { recursive: true });
+  } catch (e) {
+    console.error(`Cannot create base directory ${BASE_DIR}: ${e.message}`);
+    console.error(`Check that the drive exists and is writable.`);
+    process.exit(2);
+  }
   console.log(`photo-downloader started`);
   console.log(`target: ${TARGET_PER_NICHE} per niche, min width ${MIN_WIDTH}px`);
   console.log(`saving to: ${BASE_DIR}`);
-  console.log(`niches: ${Object.keys(NICHES).length}`);
+  console.log(`niches: ${nicheFilter ? nicheFilter : Object.keys(NICHES).length}`);
   const summary = {};
   for (const [niche, queries] of Object.entries(NICHES)) {
+    if (nicheFilter && niche !== nicheFilter) continue;
     try {
       await processNiche(niche, queries);
       const dir = path.join(BASE_DIR, niche);
@@ -227,6 +241,27 @@ async function main() {
 }
 
 if (require.main === module) {
+  const argv = process.argv.slice(2);
+  const getFlag = (name) => {
+    const m = argv.find((a) => a.startsWith(`--${name}=`));
+    return m ? m.slice(name.length + 3) : null;
+  };
+  const limitArg = getFlag('limit');
+  if (limitArg) {
+    const n = parseInt(limitArg, 10);
+    if (!Number.isFinite(n) || n <= 0) {
+      console.error('--limit must be a positive integer');
+      process.exit(2);
+    }
+    TARGET_PER_NICHE = n;
+  }
+  const nicheArg = getFlag('niche');
+  if (nicheArg && !NICHES[nicheArg]) {
+    console.error(`unknown niche: ${nicheArg}`);
+    console.error(`available: ${Object.keys(NICHES).join(', ')}`);
+    process.exit(2);
+  }
+
   if (process.argv.includes('--dry-run')) {
     console.log('dry-run OK');
     console.log('niches:', Object.keys(NICHES).length);
@@ -235,7 +270,7 @@ if (require.main === module) {
     console.log('base dir:', BASE_DIR);
     process.exit(0);
   }
-  main().catch((err) => {
+  main(nicheArg).catch((err) => {
     console.error('\nFATAL:', err);
     process.exit(1);
   });
